@@ -1,0 +1,159 @@
+"""Offline checks, no Instagram and no GPU: .venv/bin/python tests/test_reelscribe.py"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import reelscribe as api  # noqa: E402
+
+
+def refused(body):
+    try:
+        api.parse_request(body)
+    except api.ApiError as e:
+        return e.status == 400
+    return False
+
+
+def test_input():
+    ok = lambda url, **kw: api.parse_request(json.dumps({"url": url, **kw}))
+    assert ok("https://www.instagram.com/reel/Dfm3zUdHNBs/") == ("Dfm3zUdHNBs", "auto")
+    assert ok("https://instagram.com/reels/Dfm3zUdHNBs", lang="hi") == ("Dfm3zUdHNBs", "hi")
+    assert ok("https://instagram.com/reel/Dfm3zUdHNBs/", lang="hinglish")[1] == "hinglish"
+    assert ok("https://www.instagram.com/p/Dfm3zUdHNBs/?igsh=abc%3D") == ("Dfm3zUdHNBs", "auto")
+    for url in ("https://evil.com/reel/x", "https://instagram.com.evil.com/reel/x", "https://evil.com/reel/Dfm3zUdHNBs",
+                "https://instagram.com.evil.com/reel/Dfm3zUdHNBs", "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                "file:///etc/passwd", "http://www.instagram.com/reel/Dfm3zUdHNBs/",
+                "https://www.instagram.com@evil.com/reel/Dfm3zUdHNBs/", "https://www.instagram.com/reel/../../x",
+                "https://www.instagram.com/reel/Dfm3zUdHNBs/../x", "https://www.instagram.com/reel/Dfm3zUdHNBs\n",
+                "https://www.instagram.com/reel/$(id)aaa/", " https://www.instagram.com/reel/Dfm3zUdHNBs", "", None, 5, []):
+        assert refused(json.dumps({"url": url})), url
+    good = "https://www.instagram.com/reel/Dfm3zUdHNBs/"
+    for lang in ("../x", "xx", "", None, ["en"]):
+        assert refused(json.dumps({"url": good, "lang": lang})), lang
+    for body in (b"", b"[]", b"5", b"{", b"\xff", b"{}"):
+        assert refused(body), body
+
+
+def test_lines():
+    w = lambda t, a: {"start": a, "end": a + 0.4, "text": t}
+    words = [w(" Agar", 0), w(" aap", 0.5)] + [w(" apka", 1 + i / 2) for i in range(30)] + [w(" nan", 20), w(" ok.", 21)]
+    kept = api.drop_loops(words)
+    assert [x["text"] for x in kept] == [" Agar", " aap", " apka", " apka", " ok."], kept
+    assert [x["text"] for x in api.drop_loops([w(" no", 0), w(" no", 1), w(" no", 2)])] == [" no"] * 3
+    lines = api.to_lines([w(" Hello", 0), w(" there.", 1), w(" Next", 2), w(" one", 3), w(" goes", 6.5)])
+    assert [(l["start"], l["text"]) for l in lines] == [(0, "Hello there."), (2, "Next one"), (6.5, "goes")], lines
+
+
+def test_errors():
+    status = lambda text: api.download_error(text).status
+    assert status("[instagram] X does not pass filter (duration<=?180), skipping ..") == 413
+    assert status("File is larger than max-filesize (200 bytes > 100 bytes). Aborting.") == 413
+    assert status("ERROR: Requested content is not available, rate-limit reached or login required") == 422
+    assert status("ERROR: Unable to download webpage: Temporary failure in name resolution") == 502
+
+
+def test_process():
+    """A video without sound, shorter and longer than one 2 s step, gives a complete zip."""
+    for seconds, count in ((1, 1), (9, None)):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc=d={seconds}:s=360x640:r=30",
+                            "-pix_fmt", "yuv420p", str(tmp / "v.mp4")], check=True)
+            out, device = api.process(tmp / "v.mp4", {}, "CODE1", "auto", tmp, time.monotonic() + 100)
+            z = zipfile.ZipFile(out)
+            assert {"README.txt", "transcript.txt", "transcript.json", "meta.json", "contact_sheet.jpg",
+                    "frames/f_01.jpg"} <= set(z.namelist())
+            assert z.read("transcript.txt") == b"language: none\n(no speech)\n" and device == "none"
+            frames = [n for n in z.namelist() if n.startswith("frames/")]
+            assert len(frames) == count if count else 4 <= len(frames) <= 5, frames
+
+
+def test_playlist_refused():
+    """A playlist disguised as a video must not make ffmpeg open other files."""
+    with tempfile.TemporaryDirectory() as tmp:
+        bad = Path(tmp) / "v.mp4"
+        bad.write_text("#EXTM3U\n#EXTINF:1,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n")
+        assert api.run(api.media("ffprobe", "-show_format", bad), time.monotonic() + 20)[0] != 0
+
+
+def test_timeout_kills_children():
+    start = time.monotonic()
+    try:
+        api.run(["sh", "-c", "sleep 30 & wait"], time.monotonic() + 0.5)
+        raise AssertionError("no timeout")
+    except api.ApiError as e:
+        assert e.status == 504 and time.monotonic() - start < 10
+
+
+def test_http():
+    """Token, cache, cache expiry, one at a time, queue limit."""
+    with tempfile.TemporaryDirectory() as tmp:
+        api.CACHE = api.WORK = Path(tmp)
+        api.Handler.token = b"t" * 30
+        api.Handler.log_message = lambda *a: None
+        gate, running, peak = threading.Event(), [], []
+
+        def fake_download(code, work, deadline):
+            running.append(code)
+            peak.append(len(running))
+            gate.wait(20)
+            return None, None
+
+        def fake_process(video, info, code, lang, work, deadline):
+            running.remove(code)
+            (work / "z").write_bytes(b"zip " + code.encode())
+            return work / "z", "none"
+        api.download, api.process = fake_download, fake_process
+        server = ThreadingHTTPServer(("127.0.0.1", 0), api.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}"
+
+        def post(code, token="t" * 30):
+            req = urllib.request.Request(f"{base}/v1/reel", headers={"Authorization": f"Bearer {token}"},
+                                         data=json.dumps({"url": f"https://instagram.com/reel/{code}/"}).encode())
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return r.status, r.read(), r.headers
+            except urllib.error.HTTPError as e:
+                return e.code, e.read(), e.headers
+
+        assert post("AAAAA", "wrong")[0] == 401 and post("AAAAA", "")[0] == 401
+        results = []
+        threads = [threading.Thread(target=lambda c=f"CODE{i}": results.append(post(c))) for i in range(6)]
+        [t.start() for t in threads]
+        until = time.monotonic() + 10
+        while api.jobs < 6 and time.monotonic() < until:
+            time.sleep(0.05)
+        assert json.load(urllib.request.urlopen(f"{base}/health")) == {"ok": True, "queue": 6}
+        status, _, headers = post("CODE9")  # 1 running + 5 waiting: full
+        assert status == 429 and headers["Retry-After"]
+        gate.set()
+        [t.join() for t in threads]
+        assert [r[0] for r in results] == [200] * 6 and max(peak) == 1 and api.jobs == 0
+
+        count = len(peak)
+        status, body, headers = post("CODE1")
+        assert (status, body, len(peak)) == (200, b"zip CODE1", count)  # from the cache
+        assert "CODE1_reel.zip" in headers["Content-Disposition"]
+        old = time.time() - api.CACHE_SECONDS - 10
+        os.utime(Path(tmp) / "CODE1.auto.zip", (old, old))
+        api.clean_cache()
+        assert not (Path(tmp) / "CODE1.auto.zip").exists() and (Path(tmp) / "CODE2.auto.zip").exists()
+        server.shutdown()
+
+
+if __name__ == "__main__":
+    for name, test in list(globals().items()):
+        if name.startswith("test_"):
+            test()
+            print("ok", name)

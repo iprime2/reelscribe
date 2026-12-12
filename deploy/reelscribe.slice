@@ -1,0 +1,5 @@
+[Unit]
+Description=Lowest CPU share for ReelScribe (CPUWeight only counts between neighbour slices)
+
+[Slice]
+CPUWeight=1

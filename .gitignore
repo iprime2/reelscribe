@@ -1,0 +1,8 @@
+.env
+.venv/
+cache/
+work/
+model/
+model-*/
+__pycache__/
+*.zip

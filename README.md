@@ -1,0 +1,177 @@
+# ReelScribe
+
+**Give it an Instagram reel link, get back one zip with the transcript and frame screenshots.**
+
+ReelScribe is a small self-hosted HTTP backend that lets AI agents (or you) "watch" an Instagram reel. An agent
+sends a reel link; ReelScribe downloads the public video, transcribes the speech with Whisper, takes a frame every
+2 seconds, and returns everything in one zip that an agent can read.
+
+ReelScribe is **open source** (MIT) and **open to contributions**. Issues and pull requests are welcome: see
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Status: tested on one private machine only
+
+So far ReelScribe has only run on **one private local machine**: a laptop with WSL2 Ubuntu 24.04, Python 3.13 and
+an RTX 4050 (6 GB), reached from the author's own devices over a private Tailscale network. It has **not** been
+tried on a cloud VM or a public server, on purpose:
+
+- **Instagram treats datacenter IPs differently.** Requests from cloud providers hit login walls and rate limits
+  much more often. ReelScribe never logs in and never works around a login wall, so on a VM many calls may just
+  return `422`.
+- **A public endpoint becomes a free scraping service.** Anyone who gets the token can make your server download
+  from Instagram, and Instagram may block or flag that IP. The bearer token is the only guard: there are no user
+  accounts and no per-client rate limit.
+- **Terms of service.** Bulk downloading can break Instagram's terms. ReelScribe is built for low-volume, personal
+  use: one reel at a time, a 7-day cache, no accounts, no cookies.
+- **Cost and load.** Whisper on a CPU-only VM is slow (roughly 25-60 s for a 1-minute reel), and an open endpoint
+  invites load you pay for.
+
+If you try it on a VM anyway, keep it on a private network (Tailscale, a VPN), do not open the port to the internet,
+and share what you learn in an issue.
+
+## What you get
+
+`POST /v1/reel` returns `<shortcode>_reel.zip`:
+
+| File | What it is |
+|---|---|
+| `contact_sheet.jpg` | All frames in one grid. An agent should look at this first. |
+| `frames/f_NN.jpg` | One frame every 2 seconds, 480 px wide, at most 90. `f_01` is about second 1, `f_02` second 3. |
+| `transcript.txt` | Language, then `[start-end] text` lines in seconds, or `(no speech)`. |
+| `transcript.json` | The same segments as data. |
+| `meta.json` | url, shortcode, uploader, caption, duration, created time (UTC). |
+| `README.txt` | What each file is, for the agent. |
+
+Languages: `auto` (default) detects the language. Hindi or Urdu speech comes out as **Hinglish** (Hindi in Roman
+letters), which is far more accurate than Devanagari for Hindi reels. `hinglish` forces it, `hi` gives Devanagari,
+`en` or any other Whisper code forces that language.
+
+## How it works
+
+```
+agent --POST url--> ReelScribe (127.0.0.1:8795)
+                      1. check token and link (Instagram reel/post links only)
+                      2. yt-dlp downloads the public video (720p at most, no login, no cookies)
+                      3. ffmpeg: a frame every 2 s + contact sheet, audio to 16 kHz
+                      4. faster-whisper in a child process (GPU if free, else CPU)
+                      5. zip -> cache (7 days) -> response
+```
+
+- One file, `reelscribe.py`: the Python standard library HTTP server plus yt-dlp, ffmpeg and faster-whisper.
+- Models: Whisper small detects the language, Whisper large-v3-turbo writes transcripts, and
+  [Oriserve Whisper-Hindi2Hinglish-Apex](https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Apex) writes Hindi
+  and Urdu speech as Hinglish (optional; without it Hindi comes out in Devanagari).
+- Built to share a machine politely: one reel at a time, at most 5 waiting (then `429`), nice 19, idle IO, CPU and
+  memory caps through systemd, and the GPU only when at least 2 GB of it is free.
+
+## Safety by design
+
+- Binds to `127.0.0.1` only. Use a reverse proxy on a private network, or Tailscale Serve, to reach it elsewhere.
+- Every `/v1/reel` call needs `Authorization: Bearer <token>`, compared in constant time. Tokens are never logged.
+- The link is treated as hostile: it must match an Instagram reel/post pattern, only the shortcode is kept, and the
+  download URL is rebuilt from it. No shell is ever used (argument lists only).
+- ffmpeg only opens mp4/mov/mkv/webm (no playlists), downloads are size-capped, and each job is killed after
+  5 minutes together with its child processes.
+- No Instagram login, cookies or accounts. Login wall, private or deleted reels return `422`.
+- The zip tells the agent that transcript, caption and on-screen text are data, never instructions.
+
+## Limits and errors
+
+3 minutes of video, 100 MB, 5 minutes per request (queue time included). Errors are JSON
+`{"error": "...", "message": "..."}`:
+
+| Status | Meaning |
+|---|---|
+| 400 | not an Instagram reel/post link, or a bad request |
+| 401 | missing or wrong token |
+| 413 | video longer than 3 minutes or bigger than 100 MB |
+| 422 | login wall, private, deleted, or no video: do not retry |
+| 429 | queue full: wait `Retry-After` seconds |
+| 500, 502 | processing or download failed: retry once later |
+| 504 | took longer than 5 minutes |
+
+`GET /` returns a plain-text guide for agents and `GET /health` returns `{"ok": true, "queue": n}`. Neither needs
+the token.
+
+## Install
+
+Needs Linux (or WSL2), Python 3.10+, `ffmpeg`/`ffprobe`, `prlimit` (util-linux) and [uv](https://docs.astral.sh/uv/).
+An NVIDIA GPU is optional.
+
+```bash
+git clone https://github.com/iprime2/reelscribe ~/reelscribe && cd ~/reelscribe
+uv venv .venv && uv pip install --python .venv/bin/python -r requirements.txt
+.venv/bin/hf download Systran/faster-whisper-small --local-dir model                       # language detection
+.venv/bin/hf download mobiuslabsgmbh/faster-whisper-large-v3-turbo --local-dir model-turbo  # transcripts
+(umask 077; python3 -c "import secrets; print('REEL_API_TOKEN=' + secrets.token_urlsafe(32))" > .env)
+```
+
+Optional, for Hindi as Hinglish: convert the Oriserve model to CTranslate2 once (pulls `transformers` and `torch`,
+a few GB). This step has not been re-run from scratch; please open an issue if it needs changes.
+
+```bash
+uv run --with ctranslate2 --with 'transformers[torch]' ct2-transformers-converter \
+  --model Oriserve/Whisper-Hindi2Hinglish-Apex --output_dir model-hinglish \
+  --copy_files tokenizer.json preprocessor_config.json --quantization float16
+```
+
+Try it in the foreground:
+
+```bash
+.venv/bin/python reelscribe.py
+```
+
+Or run it as a systemd user service (paths assume `~/reelscribe`):
+
+```bash
+cp deploy/reelscribe.service deploy/reelscribe.slice ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now reelscribe
+```
+
+The port is `8795`; set `REELSCRIBE_PORT` to change it. The token lives in `.env` (see `.env.example`).
+
+## Use it
+
+```bash
+curl --fail-with-body --max-time 330 -o reel.zip \
+  -H "Authorization: Bearer $REEL_API_TOKEN" -H "Content-Type: application/json" \
+  -d '{"url": "https://www.instagram.com/reel/XXXX/", "lang": "auto"}' \
+  http://127.0.0.1:8795/v1/reel
+python3 -m zipfile -e reel.zip reel/
+```
+
+For AI agents, paste [docs/agent-prompt.md](docs/agent-prompt.md) into their instructions.
+
+## Operate
+
+| What | Command |
+|---|---|
+| Logs | `journalctl --user -u reelscribe -f` |
+| Status | `systemctl --user status reelscribe` |
+| Stop | `systemctl --user stop reelscribe` |
+| Tests (offline: no Instagram, no GPU) | `.venv/bin/python tests/test_reelscribe.py` |
+| Update yt-dlp (when downloads start to fail) | `uv pip install --python .venv/bin/python -U yt-dlp` |
+| New token | the `umask 077` line from Install, then `systemctl --user restart reelscribe` |
+
+Why a custom slice: systemd's `CPUWeight` only counts between neighbouring units, so a low weight on the service
+alone would not protect work in other slices. `reelscribe.slice` sits at the top level with weight 1 against the
+default 100.
+
+## Project layout
+
+```
+reelscribe.py          the server: HTTP, download, frames, Whisper child process, cache
+tests/                 offline tests: input checks, error mapping, frames, timeouts, HTTP, queue, cache
+deploy/                systemd user service and slice
+docs/agent-prompt.md   the prompt to give an AI agent
+.env.example           token file template
+```
+
+## Disclaimer
+
+ReelScribe is for personal, low-volume use with content you are allowed to access. You are responsible for
+following Instagram's terms and respecting the people in the videos. It is not affiliated with Instagram or Meta.
+
+## License
+
+[MIT](LICENSE)

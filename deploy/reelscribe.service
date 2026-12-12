@@ -1,0 +1,31 @@
+# systemd user service. Assumes the repo is cloned to ~/reelscribe; change the paths if not.
+# Install: cp deploy/reelscribe.service deploy/reelscribe.slice ~/.config/systemd/user/
+#          systemctl --user daemon-reload && systemctl --user enable --now reelscribe
+[Unit]
+Description=ReelScribe (Instagram reel to transcript and frames)
+
+[Service]
+WorkingDirectory=%h/reelscribe
+ExecStart=%h/reelscribe/.venv/bin/python %h/reelscribe/reelscribe.py
+# /usr/lib/wsl/lib holds nvidia-smi on WSL2; harmless elsewhere
+Environment=PATH=/usr/bin:/bin:/usr/lib/wsl/lib
+Environment=OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 HF_HUB_OFFLINE=1
+# Environment=REELSCRIBE_PORT=8795
+Restart=on-failure
+RestartSec=10
+# Your other work always goes first: lowest CPU share, idle IO, capped CPU and memory
+Slice=reelscribe.slice
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=1
+CPUQuota=200%
+MemoryMax=3G
+MemorySwapMax=0
+TasksMax=100
+# Out of memory kills only the Whisper child, not the whole service
+OOMPolicy=continue
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target
