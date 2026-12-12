@@ -93,7 +93,28 @@ agent --POST url--> ReelScribe (127.0.0.1:8795)
 `GET /` returns a plain-text guide for agents and `GET /health` returns `{"ok": true, "queue": n}`. Neither needs
 the token.
 
-## Install
+## Run with Docker
+
+The easiest way. The image has ffmpeg, yt-dlp and the two Whisper models (about 3.7 GB to download, 9 GB on
+disk because of the CUDA libraries).
+
+```bash
+git clone https://github.com/iprime2/reelscribe && cd reelscribe
+(umask 077; python3 -c "import secrets; print('REEL_API_TOKEN=' + secrets.token_urlsafe(32))" > .env)
+docker build -t reelscribe .
+docker run -d --name reelscribe --restart unless-stopped --env-file .env \
+  -p 127.0.0.1:8795:8795 -v reelscribe-cache:/app/cache reelscribe
+curl http://127.0.0.1:8795/health
+```
+
+- Keep `127.0.0.1:` in `-p` so the port is only open on your machine. Do not publish it on `0.0.0.0` on a server.
+- GPU: add `--gpus all` (needs the NVIDIA Container Toolkit). Without a GPU it runs on the CPU, roughly 25-30 s for
+  a 1-minute reel on 2 cores.
+- Hindi as Hinglish: convert the model as in [Install](#install-without-docker), then add
+  `-v "$PWD/model-hinglish:/app/model-hinglish:ro"`.
+- Cap it so it never slows your machine: add `--cpus 2 --memory 3g`.
+
+## Install (without Docker)
 
 Needs Linux (or WSL2), Python 3.10+, `ffmpeg`/`ffprobe`, `prlimit` (util-linux) and [uv](https://docs.astral.sh/uv/).
 An NVIDIA GPU is optional.
@@ -163,6 +184,7 @@ default 100.
 reelscribe.py          the server: HTTP, download, frames, Whisper child process, cache
 tests/                 offline tests: input checks, error mapping, frames, timeouts, HTTP, queue, cache
 deploy/                systemd user service and slice
+Dockerfile             container image (CPU, or GPU with --gpus all)
 docs/agent-prompt.md   the prompt to give an AI agent
 .env.example           token file template
 ```

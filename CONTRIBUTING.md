@@ -6,7 +6,7 @@ Thanks for helping. Issues, ideas and pull requests are all welcome.
 
 - Reports from other setups: a cloud VM, macOS, a different GPU, CPU only. What worked, what broke, how fast.
 - Better transcripts for other languages and mixed-language reels.
-- Packaging: a Dockerfile, an install script, a pre-converted Hinglish model download.
+- Packaging: an install script, a smaller CPU-only image, a pre-converted Hinglish model download.
 - Clearer errors when Instagram changes something (also try updating yt-dlp first).
 
 ## How to work on it

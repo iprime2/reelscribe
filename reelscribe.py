@@ -20,7 +20,8 @@ ROOT = Path(__file__).resolve().parent
 CACHE, WORK = ROOT / "cache", ROOT / "work"
 # small: language detection; turbo: transcripts; hinglish: Hindi/Urdu speech in Roman letters (Oriserve Apex)
 MODEL, TURBO, HINGLISH = ROOT / "model", ROOT / "model-turbo", ROOT / "model-hinglish"
-ADDRESS = ("127.0.0.1", int(os.environ.get("REELSCRIBE_PORT", "8795")))  # localhost only
+# localhost only; the Docker image sets 0.0.0.0 inside the container
+ADDRESS = (os.environ.get("REELSCRIBE_HOST", "127.0.0.1"), int(os.environ.get("REELSCRIBE_PORT", "8795")))
 MAX_SECONDS, MAX_BYTES, JOB_SECONDS, MAX_WAITING = 180, 100_000_000, 300, 5
 CACHE_SECONDS = 7 * 86400
 GPU_FREE_MB, GPU_WAIT_SECONDS = 2048, 60
@@ -410,12 +411,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    env = dict(line.split("=", 1) for line in (ROOT / ".env").read_text().splitlines() if "=" in line)
-    Handler.token = env.get("REEL_API_TOKEN", "").strip().encode()
+    dotenv = ROOT / ".env"
+    env = dict(line.split("=", 1) for line in dotenv.read_text().splitlines() if "=" in line) if dotenv.exists() else {}
+    Handler.token = (os.environ.get("REEL_API_TOKEN") or env.get("REEL_API_TOKEN", "")).strip().encode()
     if len(Handler.token) < 20:
-        sys.exit("REEL_API_TOKEN in .env is missing or too short")
+        sys.exit("REEL_API_TOKEN (environment or .env) is missing or too short")
     shutil.rmtree(WORK, ignore_errors=True)  # leftovers of a killed run
-    WORK.mkdir()
+    WORK.mkdir(exist_ok=True)  # in Docker only its contents can be removed
     CACHE.mkdir(exist_ok=True)
 
     def janitor():
