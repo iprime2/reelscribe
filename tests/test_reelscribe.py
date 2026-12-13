@@ -95,6 +95,27 @@ def test_timeout_kills_children():
         assert e.status == 504 and time.monotonic() - start < 10
 
 
+def test_connection_cap():
+    import socket
+    server = api.Server(("127.0.0.1", 0), api.Handler)
+    server.max_connections = 3
+    server.slots = threading.BoundedSemaphore(3)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/health"
+    idle = [socket.create_connection(server.server_address) for _ in range(3)]  # slow clients hold every slot
+    time.sleep(0.3)
+    try:
+        urllib.request.urlopen(url, timeout=5)
+        raise AssertionError("a 4th connection got through")
+    except (urllib.error.URLError, ConnectionError, OSError):
+        pass
+    for s in idle:
+        s.close()
+    time.sleep(0.5)
+    assert json.load(urllib.request.urlopen(url, timeout=5))["ok"]  # slots come back
+    server.shutdown()
+
+
 def test_http():
     """Token, cache, cache expiry, one at a time, queue limit."""
     with tempfile.TemporaryDirectory() as tmp:

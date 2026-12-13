@@ -410,6 +410,32 @@ class Handler(BaseHTTPRequestHandler):
         log(self.command, (self.path or "").split("?")[0][:100] if hasattr(self, "path") else "-", args[1:2])
 
 
+class Server(ThreadingHTTPServer):
+    """The standard library server starts a thread per connection without a limit. Cap open connections, so a
+    flood of idle or slow clients cannot use up threads and memory; extra connections are closed at once."""
+    daemon_threads = True
+    max_connections = 32  # ponytail: per server, not per client; put a proxy with rate limits in front if public
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        self.slots = threading.BoundedSemaphore(self.max_connections)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            return self.shutdown_request(request)
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
 def main():
     dotenv = ROOT / ".env"
     env = dict(line.split("=", 1) for line in dotenv.read_text().splitlines() if "=" in line) if dotenv.exists() else {}
@@ -426,7 +452,7 @@ def main():
             time.sleep(3600)
     threading.Thread(target=janitor, daemon=True).start()
     log("listening on", ADDRESS)
-    ThreadingHTTPServer(ADDRESS, Handler).serve_forever()
+    Server(ADDRESS, Handler).serve_forever()
 
 
 if __name__ == "__main__":
