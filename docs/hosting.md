@@ -176,6 +176,9 @@ Two parts, and nothing ever connects in to your machine:
   3. fast-forwards, restarts the service, and checks `/health`;
   4. rolls back to the previous commit if the service does not come up. A commit that failed is not retried.
 
+  It compares GitHub with the commit the service runs (kept in `.git/reelscribe-deployed`), so commits made and
+  pushed on the server itself are deployed too.
+
 Install (paths assume `~/reelscribe`):
 
 ```bash
