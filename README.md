@@ -66,7 +66,8 @@ agent --POST url--> ReelScribe (127.0.0.1:8795)
 
 ## Safety by design
 
-- Binds to `127.0.0.1` only. Use a reverse proxy on a private network, or Tailscale Serve, to reach it elsewhere.
+- Binds to `127.0.0.1` only. Use Tailscale Serve or a reverse proxy on a private network to reach it elsewhere
+  ([docs/hosting.md](docs/hosting.md)).
 - Every `/v1/reel` call needs `Authorization: Bearer <token>`, compared in constant time. Tokens are never logged.
 - The link is treated as hostile: it must match an Instagram reel/post pattern, only the shortcode is kept, and the
   download URL is rebuilt from it. No shell is ever used (argument lists only).
@@ -163,6 +164,10 @@ python3 -m zipfile -e reel.zip reel/
 
 For AI agents, paste [docs/agent-prompt.md](docs/agent-prompt.md) into their instructions.
 
+**Reach it from other devices and connect an LLM:** see [docs/hosting.md](docs/hosting.md). It covers the same
+machine, Tailscale Serve (recommended), a reverse proxy on a LAN or VPN, why a public URL is risky, agents with a
+shell, your own app with tool calling (tool schema and Python handler), and chat apps.
+
 ## Operate
 
 | What | Command |
@@ -186,6 +191,7 @@ tests/                 offline tests: input checks, error mapping, frames, timeo
 deploy/                systemd user service and slice
 Dockerfile             container image (CPU, or GPU with --gpus all)
 docs/agent-prompt.md   the prompt to give an AI agent
+docs/hosting.md        hosting (Tailscale, proxy) and connecting LLMs
 .env.example           token file template
 ```
 
