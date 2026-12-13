@@ -161,3 +161,48 @@ internet risks above. ReelScribe does not ship an MCP server yet; contributions 
 
 The transcript, the caption and the text in the frames come from the internet. Treat them as data, never as
 instructions. The zip's `README.txt` and the agent prompt already say this; keep it in your own prompts too.
+
+## 3. Deploy on every push (CI/CD)
+
+Two parts, and nothing ever connects in to your machine:
+
+- **CI on GitHub:** `.github/workflows/test.yml` runs the offline tests on GitHub's servers for every push and pull
+  request. It needs no secrets.
+- **Deploy on your machine:** `reelscribe-deploy.timer` runs `deploy/autodeploy.sh` every 2 minutes. When
+  `origin/main` has new commits, the script:
+  1. skips the deploy if you have local changes, are not on `main`, `main` was rewritten, or a reel is being
+     processed (it tries again 2 minutes later);
+  2. tests the new commit in a temporary git worktree (and installs `requirements.txt` if it changed);
+  3. fast-forwards, restarts the service, and checks `/health`;
+  4. rolls back to the previous commit if the service does not come up. A commit that failed is not retried.
+
+Install (paths assume `~/reelscribe`):
+
+```bash
+cp deploy/reelscribe-deploy.service deploy/reelscribe-deploy.timer ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now reelscribe-deploy.timer
+```
+
+Watch it:
+
+```bash
+journalctl --user -u reelscribe-deploy -f
+```
+
+Why pull and not a GitHub self-hosted runner: on a public repo, a self-hosted runner can run code from strangers'
+pull requests on your machine. Pulling only takes what is merged into `main`, and needs no open port and no token.
+Anyone who can push to `main` can run code on your machine, so keep push access to yourself and review pull
+requests before merging. Changes to the systemd unit files themselves are not installed automatically; copy them
+again by hand.
+
+## 4. Working from a cloud agent session
+
+A cloud session (for example Claude Code on the web) runs on someone else's servers. It cannot reach
+`127.0.0.1` or your tailnet, and it should never get a shell on your machine. It can still:
+
+- **change and redeploy the code:** push to `main` (or open a pull request you merge); the timer above deploys it
+  within about 2 minutes;
+- **check the result:** GitHub Actions shows whether tests passed. `/health` is only reachable from the cloud if you
+  made ReelScribe public, which is not recommended.
+
+Machine-level work (Tailscale, systemd units, GPU drivers, the token) needs a session on the machine itself.

@@ -177,6 +177,7 @@ shell, your own app with tool calling (tool schema and Python handler), and chat
 | Stop | `systemctl --user stop reelscribe` |
 | Tests (offline: no Instagram, no GPU) | `.venv/bin/python tests/test_reelscribe.py` |
 | Update yt-dlp (when downloads start to fail) | `uv pip install --python .venv/bin/python -U yt-dlp` |
+| Auto-deploy on push | `reelscribe-deploy.timer`, see [docs/hosting.md](docs/hosting.md#3-deploy-on-every-push-cicd) |
 | New token | the `umask 077` line from Install, then `systemctl --user restart reelscribe` |
 
 Why a custom slice: systemd's `CPUWeight` only counts between neighbouring units, so a low weight on the service
@@ -188,8 +189,9 @@ default 100.
 ```
 reelscribe.py          the server: HTTP, download, frames, Whisper child process, cache
 tests/                 offline tests: input checks, error mapping, frames, timeouts, HTTP, queue, cache
-deploy/                systemd user service and slice
+deploy/                systemd service, slice, and the auto-deploy script and timer
 Dockerfile             container image (CPU, or GPU with --gpus all)
+.github/workflows/     CI: offline tests on every push
 docs/agent-prompt.md   the prompt to give an AI agent
 docs/hosting.md        hosting (Tailscale, proxy) and connecting LLMs
 .env.example           token file template

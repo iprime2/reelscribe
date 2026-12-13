@@ -1,0 +1,13 @@
+# Runs deploy/autodeploy.sh. Installed together with reelscribe-deploy.timer (see docs/hosting.md).
+[Unit]
+Description=ReelScribe auto-deploy from GitHub
+
+[Service]
+Type=oneshot
+ExecStart=%h/reelscribe/deploy/autodeploy.sh
+Environment=PATH=%h/.local/bin:/usr/bin:/bin
+Environment=SERVICE=reelscribe
+Slice=reelscribe.slice
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=15min
