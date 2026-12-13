@@ -1,5 +1,7 @@
 # ReelScribe
 
+[![test](https://github.com/iprime2/reelscribe/actions/workflows/test.yml/badge.svg)](https://github.com/iprime2/reelscribe/actions/workflows/test.yml)
+
 **Give it an Instagram reel link, get back one zip with the transcript and frame screenshots.**
 
 ReelScribe is a small self-hosted HTTP backend that lets AI agents (or you) "watch" an Instagram reel. An agent
