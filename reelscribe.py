@@ -137,23 +137,37 @@ def download_error(text):
     if "no video" in low:
         return ApiError(422, "no_video", "This post has no video. Do not retry.")
     if any(s in low for s in ("login", "log in", "logged", "cookies", "private", "rate-limit", "rate limit",
-                              "not available", "unavailable", "empty media response", "404", "401", "403", "429")):
+                              "not available", "unavailable", "empty media response")) \
+            or re.search(r"http error (401|403|404|429)", low):  # not bare numbers: they appear in format ids
         return ApiError(422, "unavailable", "Instagram wants a login, or the reel is private or deleted. Do not retry.")
     return ApiError(502, "download_failed", "The download from Instagram failed. Try once more later.")
 
 
+# The combined video+audio file first. Instagram's separate DASH streams sometimes fail (HTTP 500, cut-off files)
+# while the combined file works, and yt-dlp does not try the next format when a download fails.
+FORMATS = ("b[height<=?720]/b", "bv*[height<=720]+ba/bv*+ba/worst")
+
+
 def download(code, work, deadline):
-    rc, out, err = run(
-        # prlimit caps a download whose size is not announced up front
-        ["prlimit", f"--fsize={MAX_BYTES}", sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-cache-dir",
-         "--no-progress", "--playlist-items", "1", "--retries", "2", "--socket-timeout", "20",
-         "-f", "bv*[height<=720]+ba/b/bv*+ba/worst", "--match-filters", f"duration<=?{MAX_SECONDS}",
-         "--max-filesize", MAX_BYTES, "--write-info-json", "--no-write-playlist-metafiles",
-         "-o", work / "video.%(ext)s", f"https://www.instagram.com/reel/{code}/"], deadline, cwd=work)
-    videos = [p for p in work.glob("video.*") if p.suffix in (".mp4", ".mov", ".m4v", ".webm", ".mkv")]
-    if rc or not videos:
-        log("yt-dlp:", (err or out)[-500:])
-        raise download_error(out + err)
+    for fmt in FORMATS:
+        rc, out, err = run(
+            # prlimit caps a download whose size is not announced up front
+            ["prlimit", f"--fsize={MAX_BYTES}", sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-cache-dir",
+             "--no-progress", "--playlist-items", "1", "--retries", "2", "--socket-timeout", "20",
+             "-f", fmt, "--match-filters", f"duration<=?{MAX_SECONDS}",
+             "--max-filesize", MAX_BYTES, "--write-info-json", "--no-write-playlist-metafiles",
+             "-o", work / "video.%(ext)s", f"https://www.instagram.com/reel/{code}/"], deadline, cwd=work)
+        videos = [p for p in work.glob("video.*") if p.suffix in (".mp4", ".mov", ".m4v", ".webm", ".mkv")]
+        if not rc and videos:
+            break
+        log(f"yt-dlp ({fmt}):", (err or out)[-500:])
+        error = download_error(out + err)
+        if error.status != 502:  # login wall, too big: another format will not help
+            raise error
+        for leftover in work.glob("video.*"):
+            leftover.unlink()
+    else:
+        raise error
     if videos[0].stat().st_size > MAX_BYTES:
         raise download_error("file too large")
     return videos[0], json.loads((work / "video.info.json").read_text())

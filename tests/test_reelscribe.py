@@ -60,6 +60,39 @@ def test_errors():
     assert status("File is larger than max-filesize (200 bytes > 100 bytes). Aborting.") == 413
     assert status("ERROR: Requested content is not available, rate-limit reached or login required") == 422
     assert status("ERROR: Unable to download webpage: Temporary failure in name resolution") == 502
+    assert status("ERROR: [download] Got error: HTTP Error 500. dash-1143084041803429v") == 502  # ids hold 401, 429
+    assert status("ERROR: unable to download video data: HTTP Error 403: Forbidden") == 422
+
+
+def test_download_fallback():
+    """When the first format fails at Instagram's end, the next one is tried; a login wall is not retried."""
+    real_run, calls = api.run, []
+
+    def fake_run(args, deadline, cwd):
+        fmt = args[args.index("-f") + 1]
+        calls.append(fmt)
+        if fmt == api.FORMATS[0]:
+            (cwd / "video.mp4.part").write_text("cut off")
+            return 1, "", "ERROR: [download] Got error: HTTP Error 500: Internal Server Error"
+        (cwd / "video.mp4").write_text("video")
+        (cwd / "video.info.json").write_text('{"duration": 5}')
+        return 0, "", ""
+    try:
+        api.run = fake_run
+        with tempfile.TemporaryDirectory() as tmp:
+            video, info = api.download("CODE1", Path(tmp), time.monotonic() + 60)
+            assert video.name == "video.mp4" and info["duration"] == 5 and calls == list(api.FORMATS)
+            assert not list(Path(tmp).glob("*.part"))
+        calls.clear()
+        api.run = lambda args, deadline, cwd: (calls.append(1), (1, "", "ERROR: login required"))[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                api.download("CODE1", Path(tmp), time.monotonic() + 60)
+                raise AssertionError("no error")
+            except api.ApiError as e:
+                assert e.status == 422 and calls == [1]
+    finally:
+        api.run = real_run
 
 
 def test_process():
