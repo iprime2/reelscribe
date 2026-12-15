@@ -22,7 +22,7 @@ Please keep these:
 - **Tests pass**, and new logic comes with a check in `tests/test_reelscribe.py`.
 - **Safety rules stay.** Localhost bind, bearer token in constant time, the link treated as hostile, no shell,
   size and time limits, no secrets in logs.
-- **No Instagram login, cookies, accounts, proxies or tricks around login walls and rate limits.** Pull requests
+- **No Instagram or YouTube login, cookies, accounts, proxies or tricks around login walls and rate limits.** Pull requests
   that add them will not be merged.
 
 ## Security problems

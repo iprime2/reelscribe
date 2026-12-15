@@ -114,12 +114,12 @@ Tool definition (JSON Schema, works with most tool-calling APIs):
 
 ```json
 {
-  "name": "watch_instagram_reel",
-  "description": "Download an Instagram reel and return its transcript, metadata and frames (one every 2 s).",
+  "name": "watch_video",
+  "description": "Get the transcript, metadata and frames of an Instagram reel (up to 3 min) or YouTube video (up to 30 min).",
   "input_schema": {
     "type": "object",
     "properties": {
-      "url": {"type": "string", "description": "https://www.instagram.com/reel/... or /p/... link"},
+      "url": {"type": "string", "description": "Instagram /reel/ or /p/ link, or YouTube watch, /shorts/ or youtu.be link"},
       "lang": {"type": "string", "description": "auto (default), hinglish, hi, en or another Whisper code"}
     },
     "required": ["url"]
@@ -132,7 +132,7 @@ Handler in Python (standard library only):
 ```python
 import io, json, os, urllib.request, zipfile
 
-def watch_instagram_reel(url, lang="auto"):
+def watch_video(url, lang="auto"):
     req = urllib.request.Request(
         os.environ["REELSCRIBE_URL"] + "/v1/reel",
         data=json.dumps({"url": url, "lang": lang}).encode(),

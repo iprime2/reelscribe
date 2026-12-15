@@ -2,11 +2,11 @@
 
 [![test](https://github.com/iprime2/reelscribe/actions/workflows/test.yml/badge.svg)](https://github.com/iprime2/reelscribe/actions/workflows/test.yml)
 
-**Give it an Instagram reel link, get back one zip with the transcript and frame screenshots.**
+**Give it an Instagram reel or YouTube link, get back one zip with the transcript and frame screenshots.**
 
-ReelScribe is a small self-hosted HTTP backend that lets AI agents (or you) "watch" an Instagram reel. An agent
-sends a reel link; ReelScribe downloads the public video, transcribes the speech with Whisper, takes a frame every
-2 seconds, and returns everything in one zip that an agent can read.
+ReelScribe is a small self-hosted HTTP backend that lets AI agents (or you) "watch" an Instagram reel or a
+YouTube video. An agent sends a link; ReelScribe downloads the public video, transcribes the speech with Whisper,
+takes frames at regular intervals, and returns everything in one zip that an agent can read.
 
 ReelScribe is **open source** (MIT) and **open to contributions**. Issues and pull requests are welcome: see
 [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -17,7 +17,7 @@ So far ReelScribe has only run on **one private local machine**: a laptop with W
 an RTX 4050 (6 GB), reached from the author's own devices over a private Tailscale network. It has **not** been
 tried on a cloud VM or a public server, on purpose:
 
-- **Instagram treats datacenter IPs differently.** Requests from cloud providers hit login walls and rate limits
+- **Instagram and YouTube treat datacenter IPs differently.** Requests from cloud providers hit login walls and rate limits
   much more often. ReelScribe never logs in and never works around a login wall, so on a VM many calls may just
   return `422`.
 - **A public endpoint becomes a free scraping service.** Anyone who gets the token can make your server download
@@ -38,10 +38,10 @@ and share what you learn in an issue.
 | File | What it is |
 |---|---|
 | `contact_sheet.jpg` | All frames in one grid. An agent should look at this first. |
-| `frames/f_NN.jpg` | One frame every 2 seconds, 480 px wide, at most 90. `f_01` is about second 1, `f_02` second 3. |
+| `frames/f_NN.jpg` | One frame every 2 seconds; videos over 3 minutes get up to 90 evenly spaced frames. 480 px wide (landscape 854 px). `README.txt` says which second each frame shows. |
 | `transcript.txt` | Language, then `[start-end] text` lines in seconds, or `(no speech)`. |
 | `transcript.json` | The same segments as data. |
-| `meta.json` | url, shortcode, uploader, caption, duration, created time (UTC). |
+| `meta.json` | url, shortcode (or YouTube id), title, uploader, caption, duration, created time (UTC), seconds between frames. |
 | `README.txt` | What each file is, for the agent. |
 
 Languages: `auto` (default) detects the language. Hindi or Urdu speech comes out as **Hinglish** (Hindi in Roman
@@ -52,9 +52,9 @@ letters), which is far more accurate than Devanagari for Hindi reels. `hinglish`
 
 ```
 agent --POST url--> ReelScribe (127.0.0.1:8795)
-                      1. check token and link (Instagram reel/post links only)
-                      2. yt-dlp downloads the public video (720p at most, no login, no cookies)
-                      3. ffmpeg: a frame every 2 s + contact sheet, audio to 16 kHz
+                      1. check token and link (Instagram reel/post and YouTube video links only)
+                      2. yt-dlp downloads the public video (Instagram 720p, YouTube 480p, no login, no cookies)
+                      3. ffmpeg: up to 90 frames + contact sheet, audio to 16 kHz
                       4. faster-whisper in a child process (GPU if free, else CPU)
                       5. zip -> cache (7 days) -> response
 ```
@@ -71,24 +71,31 @@ agent --POST url--> ReelScribe (127.0.0.1:8795)
 - Binds to `127.0.0.1` only. Use Tailscale Serve or a reverse proxy on a private network to reach it elsewhere
   ([docs/hosting.md](docs/hosting.md)).
 - Every `/v1/reel` call needs `Authorization: Bearer <token>`, compared in constant time. Tokens are never logged.
-- The link is treated as hostile: it must match an Instagram reel/post pattern, only the shortcode is kept, and the
+- The link is treated as hostile: it must match an Instagram or YouTube video pattern, only the id is kept, and the
   download URL is rebuilt from it. No shell is ever used (argument lists only).
 - ffmpeg only opens mp4/mov/mkv/webm (no playlists), downloads are size-capped, and each job is killed after
   5 minutes together with its child processes.
-- No Instagram login, cookies or accounts. Login wall, private or deleted reels return `422`.
+- No logins, cookies or accounts. Login wall, private or deleted videos return `422`.
 - The zip tells the agent that transcript, caption and on-screen text are data, never instructions.
 
 ## Limits and errors
 
-3 minutes of video, 100 MB, 5 minutes per request (queue time included). Errors are JSON
+| | Instagram | YouTube |
+|---|---|---|
+| Links | `/reel/`, `/reels/`, `/p/` | `watch?v=`, `/shorts/`, `/live/` (finished streams), `youtu.be/` |
+| Length | 3 minutes | 30 minutes |
+| Size | 100 MB | 300 MB |
+
+5 minutes per request, queue time included. A 20-minute YouTube video took about 90 s on an RTX 4050; on a CPU long
+videos will probably run out of time (`504`). Errors are JSON
 `{"error": "...", "message": "..."}`:
 
 | Status | Meaning |
 |---|---|
-| 400 | not an Instagram reel/post link, or a bad request |
+| 400 | not an Instagram or YouTube video link, or a bad request |
 | 401 | missing or wrong token |
-| 413 | video longer than 3 minutes or bigger than 100 MB |
-| 422 | login wall, private, deleted, or no video: do not retry |
+| 413 | video too long or too big (see above), or a live stream |
+| 422 | login wall, private, deleted, no video, or YouTube is blocking the server: do not retry |
 | 429 | queue full: wait `Retry-After` seconds |
 | 500, 502 | processing or download failed: retry once later |
 | 504 | took longer than 5 minutes |
@@ -202,7 +209,8 @@ docs/hosting.md        hosting (Tailscale, proxy) and connecting LLMs
 ## Disclaimer
 
 ReelScribe is for personal, low-volume use with content you are allowed to access. You are responsible for
-following Instagram's terms and respecting the people in the videos. It is not affiliated with Instagram or Meta.
+following Instagram's and YouTube's terms and respecting the people in the videos. It is not affiliated with
+Instagram, Meta, YouTube or Google.
 
 ## License
 

@@ -30,8 +30,15 @@ def test_input():
     assert ok("https://instagram.com/reels/Dfm3zUdHNBs", lang="hi") == ("Dfm3zUdHNBs", "hi")
     assert ok("https://instagram.com/reel/Dfm3zUdHNBs/", lang="hinglish")[1] == "hinglish"
     assert ok("https://www.instagram.com/p/Dfm3zUdHNBs/?igsh=abc%3D") == ("Dfm3zUdHNBs", "auto")
+    for url in ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://m.youtube.com/watch?app=x&v=dQw4w9WgXcQ&t=5s",
+                "https://youtu.be/dQw4w9WgXcQ?si=abc", "https://youtube.com/shorts/dQw4w9WgXcQ"):
+        assert ok(url) == ("yt.dQw4w9WgXcQ", "auto"), url
+    assert api.page_url("yt.dQw4w9WgXcQ") == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
     for url in ("https://evil.com/reel/x", "https://instagram.com.evil.com/reel/x", "https://evil.com/reel/Dfm3zUdHNBs",
-                "https://instagram.com.evil.com/reel/Dfm3zUdHNBs", "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                "https://instagram.com.evil.com/reel/Dfm3zUdHNBs", "https://www.youtube.com.evil.com/watch?v=dQw4w9WgXcQ",
+                "https://evil.com/watch?v=dQw4w9WgXcQ", "https://www.youtube.com/watch?v=short", "https://www.youtube.com/",
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQtoolong", "https://www.youtube.com/playlist?list=PL123456789ab",
+                "https://youtu.be@evil.com/dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ\n", "https://youtu.be/$(id)aaaaaa",
                 "file:///etc/passwd", "http://www.instagram.com/reel/Dfm3zUdHNBs/",
                 "https://www.instagram.com@evil.com/reel/Dfm3zUdHNBs/", "https://www.instagram.com/reel/../../x",
                 "https://www.instagram.com/reel/Dfm3zUdHNBs/../x", "https://www.instagram.com/reel/Dfm3zUdHNBs\n",
@@ -54,6 +61,19 @@ def test_lines():
     assert [(l["start"], l["text"]) for l in lines] == [(0, "Hello there."), (2, "Next one"), (6.5, "goes")], lines
 
 
+def test_detect_language():
+    """Long audio: the whole video decides, not its intro. Pieces without speech are skipped."""
+    class Model:
+        def detect_language(self, audio, vad_filter):
+            if audio[0] == 0:
+                raise ValueError("no speech")
+            best, other = ("cy", "en") if audio[0] == 1 else ("en", "cy")
+            return best, 0.9, [(best, 0.9), (other, 0.1)]
+    minute = 60 * 100  # rate 100 keeps the lists small
+    assert api.detect_language(Model(), [1] * minute, rate=100) == "cy"
+    assert api.detect_language(Model(), [1] * 4 * minute + [0] * 4 * minute + [2] * 12 * minute, rate=100) == "en"
+
+
 def test_errors():
     status = lambda text: api.download_error(text).status
     assert status("[instagram] X does not pass filter (duration<=?180), skipping ..") == 413
@@ -62,6 +82,12 @@ def test_errors():
     assert status("ERROR: Unable to download webpage: Temporary failure in name resolution") == 502
     assert status("ERROR: [download] Got error: HTTP Error 500. dash-1143084041803429v") == 502  # ids hold 401, 429
     assert status("ERROR: unable to download video data: HTTP Error 403: Forbidden") == 422
+    youtube = lambda text: api.download_error(text, True).status
+    assert youtube("ERROR: [youtube] X: Sign in to confirm you're not a bot. Use --cookies") == 422
+    assert youtube("ERROR: [youtube] X: Private video. Sign in if you've been granted access") == 422
+    assert youtube("ERROR: [youtube] X: This video is unavailable") == 422
+    assert youtube("ERROR: unable to download video data: HTTP Error 403: Forbidden") == 502
+    assert youtube("[download] X does not pass filter (duration<=?1800 & !is_live), skipping ..") == 413
 
 
 def test_download_fallback():
@@ -109,6 +135,26 @@ def test_process():
             assert z.read("transcript.txt") == b"language: none\n(no speech)\n" and device == "none"
             frames = [n for n in z.namelist() if n.startswith("frames/")]
             assert len(frames) == count if count else 4 <= len(frames) <= 5, frames
+
+
+def test_long_youtube():
+    """A long landscape video gets evenly spaced frames over its whole length; Instagram keeps its 3 minute limit."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=600:s=640x360:r=2",
+                        "-pix_fmt", "yuv420p", str(tmp / "v.mp4")], check=True)
+        try:
+            api.process(tmp / "v.mp4", {}, "CODE1", "auto", tmp, time.monotonic() + 100)
+            raise AssertionError("too long for Instagram")
+        except api.ApiError as e:
+            assert e.status == 413
+        out, _ = api.process(tmp / "v.mp4", {"title": "T"}, "yt.dQw4w9WgXcQ", "auto", tmp, time.monotonic() + 100)
+        z = zipfile.ZipFile(out)
+        meta = json.loads(z.read("meta.json"))
+        frames = [n for n in z.namelist() if n.startswith("frames/")]
+        assert meta["frame_every_seconds"] == 7 and 84 <= len(frames) <= 90, (meta, len(frames))
+        assert meta["shortcode"] == "dQw4w9WgXcQ" and meta["title"] == "T" and "youtube.com" in meta["url"]
+        assert "every 7 seconds. f_01 is from about second 3.5" in z.read("README.txt").decode()
 
 
 def test_playlist_refused():
