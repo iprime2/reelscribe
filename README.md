@@ -33,7 +33,8 @@ and share what you learn in an issue.
 
 ## What you get
 
-`POST /v1/reel` returns `<shortcode>_reel.zip`:
+`POST /v1/reel` takes an Instagram link and returns `<shortcode>_reel.zip`. `POST /v1/video` takes a YouTube link and
+returns `<id>_video.zip`. A link sent to the wrong one gets a `400` that names the right one. Both zips hold:
 
 | File | What it is |
 |---|---|
@@ -70,7 +71,7 @@ agent --POST url--> ReelScribe (127.0.0.1:8795)
 
 - Binds to `127.0.0.1` only. Use Tailscale Serve or a reverse proxy on a private network to reach it elsewhere
   ([docs/hosting.md](docs/hosting.md)).
-- Every `/v1/reel` call needs `Authorization: Bearer <token>`, compared in constant time. Tokens are never logged.
+- Every `/v1/reel` and `/v1/video` call needs `Authorization: Bearer <token>`, compared in constant time. Tokens are never logged.
 - The link is treated as hostile: it must match an Instagram or YouTube video pattern, only the id is kept, and the
   download URL is rebuilt from it. No shell is ever used (argument lists only).
 - ffmpeg only opens mp4/mov/mkv/webm (no playlists), downloads are size-capped, and each job is killed after
@@ -82,6 +83,7 @@ agent --POST url--> ReelScribe (127.0.0.1:8795)
 
 | | Instagram | YouTube |
 |---|---|---|
+| Address | `POST /v1/reel` | `POST /v1/video` |
 | Links | `/reel/`, `/reels/`, `/p/` | `watch?v=`, `/shorts/`, `/live/` (finished streams), `youtu.be/` |
 | Length | 3 minutes | 30 minutes |
 | Size | 100 MB | 300 MB |
@@ -92,7 +94,7 @@ videos will probably run out of time (`504`). Errors are JSON
 
 | Status | Meaning |
 |---|---|
-| 400 | not an Instagram or YouTube video link, or a bad request |
+| 400 | not an Instagram or YouTube video link, or a bad request; `use_video_api` / `use_reel_api`: wrong address for this link |
 | 401 | missing or wrong token |
 | 413 | video too long or too big (see above), or a live stream |
 | 422 | login wall, private, deleted, no video, or YouTube is blocking the server: do not retry |
@@ -171,7 +173,10 @@ curl --fail-with-body --max-time 330 -o reel.zip \
 python3 -m zipfile -e reel.zip reel/
 ```
 
-For AI agents, paste [docs/agent-prompt.md](docs/agent-prompt.md) into their instructions.
+For YouTube, send the same request to `/v1/video`.
+
+For AI agents, paste [docs/agent-prompt.md](docs/agent-prompt.md) (Instagram reels) or
+[docs/agent-prompt-video.md](docs/agent-prompt-video.md) (YouTube videos) into their instructions.
 
 **Reach it from other devices and connect an LLM:** see [docs/hosting.md](docs/hosting.md). It covers the same
 machine, Tailscale Serve (recommended), a reverse proxy on a LAN or VPN, why a public URL is risky, agents with a
@@ -201,7 +206,7 @@ tests/                 offline tests: input checks, error mapping, frames, timeo
 deploy/                systemd service, slice, and the auto-deploy script and timer
 Dockerfile             container image (CPU, or GPU with --gpus all)
 .github/workflows/     CI: offline tests on every push
-docs/agent-prompt.md   the prompt to give an AI agent
+docs/agent-prompt.md   the prompt to give an AI agent for reels (agent-prompt-video.md: for YouTube)
 docs/hosting.md        hosting (Tailscale, proxy) and connecting LLMs
 .env.example           token file template
 ```

@@ -218,9 +218,9 @@ def test_http():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{server.server_port}"
 
-        def post(code, token="t" * 30):
-            req = urllib.request.Request(f"{base}/v1/reel", headers={"Authorization": f"Bearer {token}"},
-                                         data=json.dumps({"url": f"https://instagram.com/reel/{code}/"}).encode())
+        def post(code, token="t" * 30, path="/v1/reel", link="https://instagram.com/reel/"):
+            req = urllib.request.Request(base + path, headers={"Authorization": f"Bearer {token}"},
+                                         data=json.dumps({"url": link + code}).encode())
             try:
                 with urllib.request.urlopen(req, timeout=30) as r:
                     return r.status, r.read(), r.headers
@@ -245,6 +245,15 @@ def test_http():
         status, body, headers = post("CODE1")
         assert (status, body, len(peak)) == (200, b"zip CODE1", count)  # from the cache
         assert "CODE1_reel.zip" in headers["Content-Disposition"]
+        youtube = {"code": "dQw4w9WgXcQ", "link": "https://youtu.be/"}
+        status, body, _ = post(**youtube)  # each API points to the other for the wrong kind of link
+        assert status == 400 and json.loads(body)["error"] == "use_video_api" and b"POST /v1/video" in body
+        status, body, _ = post("CODE1", path="/v1/video")
+        assert status == 400 and json.loads(body)["error"] == "use_reel_api" and b"POST /v1/reel" in body
+        assert post(**youtube, path="/v1/video", token="wrong")[0] == 401
+        status, body, headers = post(**youtube, path="/v1/video")
+        assert (status, body) == (200, b"zip yt.dQw4w9WgXcQ")
+        assert 'filename="dQw4w9WgXcQ_video.zip"' in headers["Content-Disposition"]
         old = time.time() - api.CACHE_SECONDS - 10
         os.utime(Path(tmp) / "CODE1.auto.zip", (old, old))
         api.clean_cache()

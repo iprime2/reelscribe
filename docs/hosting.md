@@ -134,7 +134,7 @@ import io, json, os, urllib.request, zipfile
 
 def watch_video(url, lang="auto"):
     req = urllib.request.Request(
-        os.environ["REELSCRIBE_URL"] + "/v1/reel",
+        os.environ["REELSCRIBE_URL"] + ("/v1/reel" if "instagram.com" in url else "/v1/video"),
         data=json.dumps({"url": url, "lang": lang}).encode(),
         headers={"Authorization": "Bearer " + os.environ["REEL_API_TOKEN"],
                  "Content-Type": "application/json"})
