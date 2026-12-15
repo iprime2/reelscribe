@@ -87,6 +87,8 @@ def test_errors():
     assert youtube("ERROR: [youtube] X: Private video. Sign in if you've been granted access") == 422
     assert youtube("ERROR: [youtube] X: This video is unavailable") == 422
     assert youtube("ERROR: unable to download video data: HTTP Error 403: Forbidden") == 502
+    assert "bigger than 500 MB" in api.download_error("File is larger than max-filesize", True).message
+    assert "2 hours" in api.download_error("X does not pass filter", True).message
     assert youtube("[download] X does not pass filter (duration<=?1800 & !is_live), skipping ..") == 413
 
 

@@ -75,7 +75,7 @@ agent --POST url--> ReelScribe (127.0.0.1:8795)
 - The link is treated as hostile: it must match an Instagram or YouTube video pattern, only the id is kept, and the
   download URL is rebuilt from it. No shell is ever used (argument lists only).
 - ffmpeg only opens mp4/mov/mkv/webm (no playlists), downloads are size-capped, and each job is killed after
-  5 minutes together with its child processes.
+  5 minutes (YouTube: 15) together with its child processes.
 - No logins, cookies or accounts. Login wall, private or deleted videos return `422`.
 - The zip tells the agent that transcript, caption and on-screen text are data, never instructions.
 
@@ -85,10 +85,12 @@ agent --POST url--> ReelScribe (127.0.0.1:8795)
 |---|---|---|
 | Address | `POST /v1/reel` | `POST /v1/video` |
 | Links | `/reel/`, `/reels/`, `/p/` | `watch?v=`, `/shorts/`, `/live/` (finished streams), `youtu.be/` |
-| Length | 3 minutes | 30 minutes |
-| Size | 100 MB | 300 MB |
+| Length | 3 minutes | 2 hours |
+| Size | 100 MB | 500 MB |
+| Time per request, queue included | 5 minutes | 15 minutes |
 
-5 minutes per request, queue time included. A 20-minute YouTube video took about 90 s on an RTX 4050; on a CPU long
+On an RTX 4050 a 20-minute YouTube video took about 90 s and a 74-minute one 3 min 40 s, so use `--max-time 930`. If
+the connection drops, the work goes on and the same call later gets the result from the cache. On a CPU long
 videos will probably run out of time (`504`). Errors are JSON
 `{"error": "...", "message": "..."}`:
 
@@ -100,7 +102,7 @@ videos will probably run out of time (`504`). Errors are JSON
 | 422 | login wall, private, deleted, no video, or YouTube is blocking the server: do not retry |
 | 429 | queue full: wait `Retry-After` seconds |
 | 500, 502 | processing or download failed: retry once later |
-| 504 | took longer than 5 minutes |
+| 504 | took longer than 5 minutes (YouTube: 15) |
 
 `GET /` returns a plain-text guide for agents and `GET /health` returns `{"ok": true, "queue": n}`. Neither needs
 the token.

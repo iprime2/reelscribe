@@ -66,7 +66,7 @@ reelscribe.home.lan {
     tls internal
     reverse_proxy 127.0.0.1:8795 {
         transport http {
-            response_header_timeout 6m   # a reel can take up to 5 minutes
+            response_header_timeout 16m   # a long YouTube video can take up to 15 minutes
         }
     }
 }
@@ -115,7 +115,7 @@ Tool definition (JSON Schema, works with most tool-calling APIs):
 ```json
 {
   "name": "watch_video",
-  "description": "Get the transcript, metadata and frames of an Instagram reel (up to 3 min) or YouTube video (up to 30 min).",
+  "description": "Get the transcript, metadata and frames of an Instagram reel (up to 3 min) or YouTube video (up to 2 hours).",
   "input_schema": {
     "type": "object",
     "properties": {
@@ -138,7 +138,7 @@ def watch_video(url, lang="auto"):
         data=json.dumps({"url": url, "lang": lang}).encode(),
         headers={"Authorization": "Bearer " + os.environ["REEL_API_TOKEN"],
                  "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=330) as r:
+    with urllib.request.urlopen(req, timeout=930) as r:
         z = zipfile.ZipFile(io.BytesIO(r.read()))
     return {
         "transcript": z.read("transcript.txt").decode(),

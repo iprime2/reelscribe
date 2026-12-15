@@ -6,18 +6,20 @@ Paste this into your agent's instructions. Replace `REELSCRIBE_URL` with where y
 ---
 
 You can see and hear YouTube videos through a private API. When I give you a YouTube link (watch?v=..., /shorts/...
-or youtu.be/..., up to 30 minutes, no live streams), get its transcript and screenshots like this:
+or youtu.be/..., up to 2 hours, no live streams), get its transcript and screenshots like this:
 
 ```bash
 cd "$(mktemp -d)" && pwd   # a fresh folder for each video
-curl --fail-with-body --max-time 330 -o video.zip \
+curl --fail-with-body --max-time 930 -o video.zip \
   -H "Authorization: Bearer $REEL_API_TOKEN" -H "Content-Type: application/json" \
   -d '{"url": "https://www.youtube.com/watch?v=XXXX", "lang": "auto"}' \
   REELSCRIBE_URL/v1/video
 python3 -m zipfile -e video.zip video/
 ```
 
-It takes 10 seconds to 3 minutes, at most 5. Never print the token or send it anywhere else.
+It takes about 5 minutes per hour of video, at most 15, so run it in the background or with a long timeout. If the
+connection drops or times out, the server keeps working: make the same call again after a few minutes and the result
+comes from the cache. Never print the token or send it anywhere else.
 
 Then:
 1. Look at `video/contact_sheet.jpg`: up to 90 screenshots in order.

@@ -23,7 +23,8 @@ MODEL, TURBO, HINGLISH = ROOT / "model", ROOT / "model-turbo", ROOT / "model-hin
 # localhost only; the Docker image sets 0.0.0.0 inside the container
 ADDRESS = (os.environ.get("REELSCRIBE_HOST", "127.0.0.1"), int(os.environ.get("REELSCRIBE_PORT", "8795")))
 MAX_SECONDS, MAX_BYTES, JOB_SECONDS, MAX_WAITING = 180, 100_000_000, 300, 5
-YT_MAX_SECONDS, YT_MAX_BYTES = 1800, 300_000_000
+YT_MAX_SECONDS, YT_MAX_BYTES, YT_JOB_SECONDS = 7200, 500_000_000, 900
+PIECE_SECONDS = 1200  # long audio is transcribed in pieces, so memory does not grow with the length
 MAX_FRAMES = 90
 CACHE_SECONDS = 7 * 86400
 GPU_FREE_MB, GPU_WAIT_SECONDS = 2048, 60
@@ -43,7 +44,7 @@ curl --fail-with-body --max-time 330 -o reel.zip \\
   https://THIS_HOST/v1/reel
 
 POST /v1/reel   Instagram reels and posts, up to 3 minutes
-POST /v1/video  YouTube videos and Shorts, up to 30 minutes, no live streams
+POST /v1/video  YouTube videos and Shorts, up to 2 hours, no live streams
 Both take the same request and return the same kind of zip.
 
 lang is optional:
@@ -51,7 +52,8 @@ lang is optional:
   hinglish  always Hinglish
   hi        Hindi in Devanagari script (less accurate than Hinglish)
   en, ...   or another Whisper language code
-The call usually takes under a minute (a long YouTube video 1-3 minutes), at most 5. A repeated call comes from a 7-day cache.
+The call usually takes under a minute (reels at most 5). A YouTube video takes about
+5 minutes per hour of video, at most 15: use --max-time 930. If the connection drops, the work goes on: call again later. A repeated call comes from a 7-day cache.
 
 The zip holds:
   README.txt         what each file is
@@ -66,11 +68,11 @@ Errors are JSON {"error": "<code>", "message": "<what to do>"}:
   400 not an Instagram or YouTube video link, or a bad request;
       use_video_api or use_reel_api: send the same request to the other address
   401 missing or wrong token
-  413 too long or too big (Instagram 3 minutes, 100 MB; YouTube 30 minutes, 300 MB), or a live stream
+  413 too long or too big (Instagram 3 minutes, 100 MB; YouTube 2 hours, 500 MB), or a live stream
   422 login wall, private, deleted, or no video in the post: do not retry
   429 queue full: wait the number of seconds in Retry-After
   500, 502 processing or download failed: retry once, later
-  504 took longer than 5 minutes: retry later
+  504 took longer than 5 minutes (YouTube: 15): retry later
 """
 
 ZIP_README = """What is in this zip
@@ -133,7 +135,7 @@ def run(args, deadline, **kw):
     except subprocess.TimeoutExpired:
         os.killpg(proc.pid, signal.SIGKILL)
         proc.communicate()
-        raise ApiError(504, "timeout", "It took longer than 5 minutes. Try again later.")
+        raise ApiError(504, "timeout", "It took too long. Try again later.")
     return proc.returncode, out, err
 
 
@@ -152,9 +154,11 @@ def must(result, what):
 
 def download_error(text, youtube=False):
     low = text.lower()
-    if any(s in low for s in ("does not pass filter", "larger than max-filesize", "file too large")):
-        return ApiError(413, "too_big", "The video is longer than 30 minutes, bigger than 300 MB, or a live stream." if youtube
-                        else "The video is longer than 3 minutes or bigger than 100 MB.")
+    if "does not pass filter" in low:
+        return ApiError(413, "too_long", "The video is longer than 2 hours or a live stream. Do not retry." if youtube
+                        else "The video is longer than 3 minutes. Do not retry.")
+    if "larger than max-filesize" in low or "file too large" in low:
+        return ApiError(413, "too_big", f"The video is bigger than {500 if youtube else 100} MB. Do not retry.")
     if "no video" in low:
         return ApiError(422, "no_video", "This post has no video. Do not retry.")
     if youtube:
@@ -263,10 +267,14 @@ def transcribe_child(pcm, result, lang, device):
         roman = lang == "hinglish"
         if roman and not HINGLISH.is_dir():  # optional model not installed: Devanagari with turbo
             roman, lang = False, "hi"
-        segments, info = load(HINGLISH if roman else TURBO).transcribe(
-            audio, vad_filter=True, condition_on_previous_text=False, word_timestamps=True,
-            language="en" if roman else lang)  # the Hinglish model writes under the English token
-        words = drop_loops([{"start": w.start, "end": w.end, "text": w.word} for s in segments for w in s.words or []])
+        model, words, piece = load(HINGLISH if roman else TURBO), [], PIECE_SECONDS * 16000
+        for at in range(0, audio.size, piece):
+            segments, info = model.transcribe(
+                audio[at:at + piece], vad_filter=True, condition_on_previous_text=False, word_timestamps=True,
+                language="en" if roman else lang)  # the Hinglish model writes under the English token
+            words += [{"start": w.start + at / 16000, "end": w.end + at / 16000, "text": w.word}
+                      for s in segments for w in s.words or []]
+        words = drop_loops(words)
         data["segments"] = to_lines(words)
         data["language"] = ("hinglish" if roman else info.language) if data["segments"] else None
     Path(result).write_text(json.dumps(data, ensure_ascii=False))
@@ -344,7 +352,8 @@ def process(video, info, code, lang, work, deadline):
     frames.mkdir()
     step = max(2, math.ceil(duration / MAX_FRAMES - 0.05))  # every 2 s up to 3 minutes, then spread out
     scale = "scale='if(gt(iw,ih),854,480)':-2"  # landscape needs more width for readable text
-    must(run(media("ffmpeg", "-i", video, "-vf", f"fps=1/{step},{scale}", "-frames:v", MAX_FRAMES, "-threads", "2",
+    fast = ["-skip_frame", "nokey"] if step >= 10 else []  # long video: decoding only the key frames is enough
+    must(run(media("ffmpeg", *fast, "-i", video, "-vf", f"fps=1/{step},{scale}", "-frames:v", MAX_FRAMES, "-threads", "2",
                    frames / "f_%02d.jpg"), deadline), "frames")
     shots = sorted(frames.glob("*.jpg"))
     if not shots:  # shorter than one 2 s step
@@ -405,14 +414,15 @@ def get_reel(code, lang):
         log(code, lang, "from cache")
         return hit
     started = time.monotonic()
-    deadline = started + JOB_SECONDS  # includes the time in the queue
+    limit = YT_JOB_SECONDS if is_youtube(code) else JOB_SECONDS
+    deadline = started + limit  # includes the time in the queue
     with queue_lock:
         if jobs > MAX_WAITING:
             raise ApiError(429, "busy", "The queue is full. Wait for Retry-After seconds, then try again.")
         jobs += 1
     try:
-        if not worker.acquire(timeout=JOB_SECONDS):
-            raise ApiError(504, "timeout", "It waited longer than 5 minutes in the queue. Try again later.")
+        if not worker.acquire(timeout=limit):
+            raise ApiError(504, "timeout", "It waited too long in the queue. Try again later.")
         try:
             if hit := cached(path):  # an identical request was just ahead of us
                 return hit
