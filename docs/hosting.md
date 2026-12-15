@@ -151,6 +151,9 @@ Send `transcript` and `meta` back as the tool result text, and `contact_sheet_jp
 files from `frames/` if the model needs to read small text). Errors come back as HTTP 4xx/5xx with JSON
 `{"error", "message"}`; pass the message to the model.
 
+For playlists, add a second tool that posts the link to `/v1/playlist` and returns the JSON as it is. The model then
+calls `watch_video` for the videos it needs.
+
 ### Chat apps (ChatGPT, Claude.ai, Gemini web)
 
 These cannot reach `127.0.0.1` or a private tailnet, and they cannot keep a secret token for you. They would need

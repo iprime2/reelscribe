@@ -45,6 +45,11 @@ returns `<id>_video.zip`. A link sent to the wrong one gets a `400` that names t
 | `meta.json` | url, shortcode (or YouTube id), title, uploader, caption, duration, created time (UTC), seconds between frames. |
 | `README.txt` | What each file is, for the agent. |
 
+**Playlists:** `POST /v1/playlist` takes a YouTube playlist link and returns JSON within seconds: the title, the
+count and the first 50 videos, each with its `url`, `duration` and `ok` (false with a `reason` for videos that are too
+long, live or private). Send each `url` to `/v1/video`, one at a time, to get its zip. One failed video does not
+affect the others, and finished ones stay in the cache for 7 days.
+
 Languages: `auto` (default) detects the language. Hindi or Urdu speech comes out as **Hinglish** (Hindi in Roman
 letters), which is far more accurate than Devanagari for Hindi reels. `hinglish` forces it, `hi` gives Devanagari,
 `en` or any other Whisper code forces that language.
@@ -71,7 +76,7 @@ agent --POST url--> ReelScribe (127.0.0.1:8795)
 
 - Binds to `127.0.0.1` only. Use Tailscale Serve or a reverse proxy on a private network to reach it elsewhere
   ([docs/hosting.md](docs/hosting.md)).
-- Every `/v1/reel` and `/v1/video` call needs `Authorization: Bearer <token>`, compared in constant time. Tokens are never logged.
+- Every `/v1/...` call needs `Authorization: Bearer <token>`, compared in constant time. Tokens are never logged.
 - The link is treated as hostile: it must match an Instagram or YouTube video pattern, only the id is kept, and the
   download URL is rebuilt from it. No shell is ever used (argument lists only).
 - ffmpeg only opens mp4/mov/mkv/webm (no playlists), downloads are size-capped, and each job is killed after
@@ -96,10 +101,10 @@ videos will probably run out of time (`504`). Errors are JSON
 
 | Status | Meaning |
 |---|---|
-| 400 | not an Instagram or YouTube video link, or a bad request; `use_video_api` / `use_reel_api`: wrong address for this link |
+| 400 | not an Instagram or YouTube video link, or a bad request; `use_video_api` / `use_reel_api` / `use_playlist_api`: wrong address for this link |
 | 401 | missing or wrong token |
 | 413 | video too long or too big (see above), or a live stream |
-| 422 | login wall, private, deleted, no video, or YouTube is blocking the server: do not retry |
+| 422 | login wall, private, deleted, no video, a playlist that cannot be listed (private, Watch Later, automatic Mix), or YouTube is blocking the server (`blocked`): do not retry |
 | 429 | queue full: wait `Retry-After` seconds |
 | 500, 502 | processing or download failed: retry once later |
 | 504 | took longer than 5 minutes (YouTube: 15) |
@@ -175,10 +180,11 @@ curl --fail-with-body --max-time 330 -o reel.zip \
 python3 -m zipfile -e reel.zip reel/
 ```
 
-For YouTube, send the same request to `/v1/video`.
+For YouTube, send the same request to `/v1/video`. For a playlist, send it to `/v1/playlist` to get the list of videos.
 
-For AI agents, paste [docs/agent-prompt.md](docs/agent-prompt.md) (Instagram reels) or
-[docs/agent-prompt-video.md](docs/agent-prompt-video.md) (YouTube videos) into their instructions.
+For AI agents, paste [docs/agent-prompt.md](docs/agent-prompt.md) (Instagram reels),
+[docs/agent-prompt-video.md](docs/agent-prompt-video.md) (YouTube videos) or
+[docs/agent-prompt-playlist.md](docs/agent-prompt-playlist.md) (YouTube playlists) into their instructions.
 
 **Reach it from other devices and connect an LLM:** see [docs/hosting.md](docs/hosting.md). It covers the same
 machine, Tailscale Serve (recommended), a reverse proxy on a LAN or VPN, why a public URL is risky, agents with a
@@ -208,7 +214,7 @@ tests/                 offline tests: input checks, error mapping, frames, timeo
 deploy/                systemd service, slice, and the auto-deploy script and timer
 Dockerfile             container image (CPU, or GPU with --gpus all)
 .github/workflows/     CI: offline tests on every push
-docs/agent-prompt.md   the prompt to give an AI agent for reels (agent-prompt-video.md: for YouTube)
+docs/agent-prompt.md   the prompt to give an AI agent for reels (agent-prompt-video.md, agent-prompt-playlist.md: for YouTube)
 docs/hosting.md        hosting (Tailscale, proxy) and connecting LLMs
 .env.example           token file template
 ```

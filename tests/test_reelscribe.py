@@ -37,7 +37,8 @@ def test_input():
     for url in ("https://evil.com/reel/x", "https://instagram.com.evil.com/reel/x", "https://evil.com/reel/Dfm3zUdHNBs",
                 "https://instagram.com.evil.com/reel/Dfm3zUdHNBs", "https://www.youtube.com.evil.com/watch?v=dQw4w9WgXcQ",
                 "https://evil.com/watch?v=dQw4w9WgXcQ", "https://www.youtube.com/watch?v=short", "https://www.youtube.com/",
-                "https://www.youtube.com/watch?v=dQw4w9WgXcQtoolong", "https://www.youtube.com/playlist?list=PL123456789ab",
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQtoolong", "https://www.youtube.com/playlist?list=PL$(id)",
+                "https://evil.com/playlist?list=PL123456789ab", "https://www.youtube.com/playlist?list=PL123456789ab\n",
                 "https://youtu.be@evil.com/dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ\n", "https://youtu.be/$(id)aaaaaa",
                 "file:///etc/passwd", "http://www.instagram.com/reel/Dfm3zUdHNBs/",
                 "https://www.instagram.com@evil.com/reel/Dfm3zUdHNBs/", "https://www.instagram.com/reel/../../x",
@@ -49,6 +50,25 @@ def test_input():
         assert refused(json.dumps({"url": good, "lang": lang})), lang
     for body in (b"", b"[]", b"5", b"{", b"\xff", b"{}"):
         assert refused(body), body
+
+
+def test_playlist():
+    parse = lambda url, want: api.parse_request(json.dumps({"url": url}), want)[0]
+    both = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123456789ab&index=2"
+    assert parse(both, False) == "yt.dQw4w9WgXcQ" and parse(both, True) == "list.PL123456789ab"
+    assert parse("https://youtu.be/dQw4w9WgXcQ?list=PL123456789ab", True) == "list.PL123456789ab"
+    assert parse("https://www.youtube.com/playlist?list=PL123456789ab&si=x", False) == "list.PL123456789ab"
+    entry = lambda **kw: {"id": "dQw4w9WgXcQ", "title": "T", "duration": 60, **kw}
+    got = api.playlist_json({"title": "P", "playlist_count": 70, "entries": [
+        entry(), entry(duration=7201), entry(title="[Private video]", duration=None), entry(live_status="is_live")]})
+    assert [v["ok"] for v in got["videos"]] == [True, False, False, False] and got["more"] and got["count"] == 70
+    assert got["videos"][0]["url"] == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    assert api.download_error("ERROR: YouTube said: The playlist does not exist.", True).status == 422
+    real_run, api.run = api.run, lambda args, deadline: (0, json.dumps({"title": "P", "entries": [entry()]}), "")
+    try:
+        assert api.get_playlist("list.PL123456789ab")["count"] == 1
+    finally:
+        api.run = real_run
 
 
 def test_lines():
@@ -253,6 +273,15 @@ def test_http():
         status, body, _ = post("CODE1", path="/v1/video")
         assert status == 400 and json.loads(body)["error"] == "use_reel_api" and b"POST /v1/reel" in body
         assert post(**youtube, path="/v1/video", token="wrong")[0] == 401
+        playlist = {"code": "PL123456789ab", "link": "https://www.youtube.com/playlist?list="}
+        for path in ("/v1/reel", "/v1/video"):
+            status, body, _ = post(**playlist, path=path)
+            assert status == 400 and json.loads(body)["error"] == "use_playlist_api", body
+        assert json.loads(post(**youtube, path="/v1/playlist")[1])["error"] == "use_video_api"
+        assert post(**playlist, path="/v1/playlist", token="wrong")[0] == 401
+        api.get_playlist = lambda code: {"code": code}
+        status, body, _ = post(**playlist, path="/v1/playlist")
+        assert (status, json.loads(body)) == (200, {"code": "list.PL123456789ab"})
         status, body, headers = post(**youtube, path="/v1/video")
         assert (status, body) == (200, b"zip yt.dQw4w9WgXcQ")
         assert 'filename="dQw4w9WgXcQ_video.zip"' in headers["Content-Disposition"]
